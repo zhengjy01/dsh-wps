@@ -4,12 +4,13 @@
  * Route family: /api/dsh-wps/*. All routes are loopback-only (127.0.0.1 /
  * localhost, same-origin). Unlike the OAuth-MCP plugins there is no callback
  * route: WPS authorization runs entirely on the host side (auth_code ->
- * auth-guide -> exchange-poll), so the panel just asks the host to start an
- * authorization and then polls /status until the token lands.
+ * auth-guide -> exchange-poll), so the panel asks the host for a URL, opens it
+ * in the user's browser, and then polls /status until the token lands.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WpsStore } from './store.ts';
 import type { WpsSupervisor } from './mcp.ts';
+import type { AuthCoordinator } from './authorization.ts';
 /** Route paths. */
 export declare const WPS_API: {
     readonly status: "/api/dsh-wps/status";
@@ -21,10 +22,11 @@ export declare const WPS_API: {
 export interface RouteContext {
     store: WpsStore;
     supervisor: WpsSupervisor;
+    auth: AuthCoordinator;
 }
 /**
  * Build every /api/dsh-wps route (exact paths).
- * @param deps - store and MCP supervisor.
+ * @param deps - store, MCP supervisor, and the shared authorization coordinator.
  * @returns the route list.
  */
 export declare function makeRoutes(deps: RouteContext): ({
