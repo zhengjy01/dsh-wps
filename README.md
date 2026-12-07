@@ -24,9 +24,11 @@ dsh plugin --profile web add dsh-wps
 # dsh plugin --profile web add github.com/zhengjy01/dsh-wps
 ```
 
-Restart, then trigger authorization (browser opens the WPS login page, use a
-**personal** WPS account — enterprise accounts are rejected). After that you can just
-say things like "列一下我的 WPS 云文档根目录".
+Restart, then open **Settings → WPS** and click **开始授权**. The panel opens the WPS
+login page in your own browser (personal account — enterprise accounts are rejected);
+the host only polls for the token, so authorization also works when dsh runs headless
+or on another machine. After that you can just say things like
+"列一下我的 WPS 云文档根目录".
 
 ## Usage (examples)
 
@@ -50,6 +52,12 @@ poll `POST https://api.wps.cn/office/v5/ai/skill_hub/wps_auth/exchange` (body `{
 every second until `{code:200, token}`. 403 = enterprise account rejected, 409 = cancelled.
 The token is then the Bearer credential on every JSON-RPC call to the SkillHub MCP.
 
+The plugin never launches a browser itself: `/api/dsh-wps/oauth/start` and the
+`wps_oauth_start` tool return the `authUrl`, and the settings panel opens it with
+`window.open`. A headless or remote host therefore authorizes exactly like a desktop
+one. Each URL stays valid for 5 minutes; a second request while one is pending returns
+the same link.
+
 ## Directory
 
 ```
@@ -58,6 +66,7 @@ dsh-wps/
 │   ├── index.ts     # cordis plugin entry (apply + helper tools + announcement)
 │   ├── store.ts     # token store (~/.dsh/dsh-wps.json, 0600)
 │   ├── auth.ts      # browser authorization (auth-guide + exchange poll)
+│   ├── authorization.ts # one in-flight authorization, shared by panel and tools
 │   ├── mcp.ts       # JSON-RPC-over-HTTP MCP client + dynamic mcp__wps__* registration
 │   ├── routes.ts    # /api/dsh-wps/* (settings panel)
 │   └── client/      # web settings panel "WPS"

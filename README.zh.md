@@ -20,7 +20,7 @@ dsh plugin --profile web add dsh-wps
 # dsh plugin --profile web add github.com/zhengjy01/dsh-wps
 ```
 
-重启后触发授权：浏览器会打开 WPS 登录页，用**个人 WPS 账号**登录授权（企业账号会被拒绝）。之后即可直接说「列一下我的 WPS 云文档根目录」。
+刷新页面后打开 **设置 → WPS** 点「开始授权」：面板会在你自己的浏览器新开 WPS 登录页（用**个人 WPS 账号**授权，企业账号会被拒绝）。服务端只轮询令牌，因此 DSH 跑在无头机器或另一台电脑上也能授权。之后即可直接说「列一下我的 WPS 云文档根目录」。
 
 ## 使用（示例）
 
@@ -39,6 +39,8 @@ dsh plugin --profile web add dsh-wps
 
 `mcp-center.wps.cn/.well-known/oauth-authorization-server` 返回 404，说明 WPS 不用标准 MCP OAuth 发现，而是**自定义**流程：生成 `auth_code` → 打开 `https://mcp-center.wps.cn/kdocs-auth/auth-guide?auth_code=<uuid>` → 用户登录 → 每秒轮询 `POST https://api.wps.cn/office/v5/ai/skill_hub/wps_auth/exchange`（body `{code}`）直到 `{code:200, token}`。403=企业账号被拒（用个人号）、409=已取消。token 作为每次 JSON-RPC 调用到 SkillHub MCP 的 Bearer 凭据。
 
+插件本身不启动浏览器：`/api/dsh-wps/oauth/start` 与 `wps_oauth_start` 工具只返回 `authUrl`，由设置面板用 `window.open` 打开。因此无头 / 远程主机上的授权体验与桌面一致。每条链接 5 分钟有效；授权进行中再次请求会返回同一条链接。
+
 ## 目录结构
 
 ```
@@ -47,6 +49,7 @@ dsh-wps/
 │   ├── index.ts     # cordis 插件入口（apply + 帮助工具 + 公告）
 │   ├── store.ts     # token 存储（~/.dsh/dsh-wps.json，0600）
 │   ├── auth.ts      # 浏览器授权（auth-guide + exchange 轮询）
+│   ├── authorization.ts # 授权协调器（一次一个授权，面板与工具共享链接）
 │   ├── mcp.ts       # JSON-RPC-over-HTTP MCP 客户端 + 动态注册 mcp__wps__*
 │   ├── routes.ts    # /api/dsh-wps/*（设置面板）
 │   └── client/      # Web 设置面板「WPS」

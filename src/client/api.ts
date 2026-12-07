@@ -57,7 +57,15 @@ export class WpsApi {
     return request<WpsStatusView>('/api/dsh-wps/status')
   }
 
-  async oauthStart(): Promise<{ ok: boolean; message: string; started?: boolean; error?: string; view: WpsStatusView }> {
+  async oauthStart(): Promise<{
+    ok: boolean
+    message: string
+    started?: boolean
+    /** auth-guide URL to open in the user's browser (absent when already authorized). */
+    authUrl?: string
+    error?: string
+    view: WpsStatusView
+  }> {
     return request('/api/dsh-wps/oauth/start', { method: 'POST' })
   }
 

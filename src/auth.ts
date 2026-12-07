@@ -4,7 +4,7 @@
  * The official WPS cloud-doc MCP uses a custom, non-standard auth flow (no
  * MCP OAuth discovery — the well-known endpoint 404s):
  *
- *   1. Generate a random `auth_code` and open the browser to
+ *   1. Generate a random `auth_code`; the browser opens
  *      `https://mcp-center.wps.cn/kdocs-auth/auth-guide?auth_code=<uuid>`.
  *   2. The user logs into WPS and consents; the server marks that auth_code
  *      as authorized.
@@ -15,6 +15,11 @@
  *
  * The returned token is then used as the `Authorization: Bearer <token>` on
  * every MCP request to https://mcp-center.wps.cn/skill_hub/mcp.
+ *
+ * Split of responsibilities: this module only creates the auth request and
+ * polls the exchange. Showing the URL is the caller's job — the settings panel
+ * opens it in the user's browser, because the host process may be headless or
+ * remote and `xdg-open`/`open`/`rundll32` has no browser to drive there.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -40,8 +45,44 @@ export interface PollOutcome {
   expiresIn?: number
 }
 
+/** One browser-flow authorization request. */
+export interface AuthRequest {
+  /** The `auth_code` the exchange is polled with. */
+  code: string
+  /** The auth-guide URL the user's browser must open. */
+  url: string
+}
+
+/**
+ * Create one browser-flow authorization request.
+ * @returns the auth_code and the URL that carries it.
+ */
+export function createAuthRequest(): AuthRequest {
+  const code = randomUUID()
+  return { code, url: `${AUTH_GUIDE_URL}?auth_code=${code}` }
+}
+
+/**
+ * Wait for the browser flow to produce a token, then persist it.
+ * The caller is responsible for having shown `code`'s URL to the user.
+ * @param store - credential store the token is written to.
+ * @param code - the auth_code the user authorized.
+ * @returns the access token.
+ * @throws on timeout, a fatal exchange error, or a store write failure.
+ */
+export async function completeAuthorization(store: WpsStore, code: string): Promise<string> {
+  const { token, expiresIn } = await pollToken(code)
+  await store.setToken(token, expiresIn)
+  return token
+}
+
 /**
  * Open the OS browser for a URL without an extra npm dependency.
+ *
+ * Best effort only: a headless server has no display, and `xdg-open` may exit
+ * successfully without a window ever appearing. The plugin therefore never
+ * calls this on the authorization path; the settings panel opens the URL in
+ * the browser the user is already looking at.
  */
 export function openBrowser(url: string): void {
   const platform = process.platform
@@ -124,24 +165,28 @@ export async function pollToken(authCode: string, timeoutMs = AUTH_TIMEOUT_MS): 
 }
 
 /**
- * Trigger the browser authorization flow and return the access token,
- * persisting it to the store.
+ * Legacy one-shot flow: open the browser here, then poll.
+ *
+ * Kept for CLI use and for hosts that do have a desktop session. The plugin no
+ * longer calls it — see {@link createAuthRequest} and {@link completeAuthorization}.
  */
 export async function authorize(store: WpsStore): Promise<string> {
-  const authCode = randomUUID()
-  const authUrl = `${AUTH_GUIDE_URL}?auth_code=${authCode}`
-  // Open the browser so the user can log in and consent.
-  openBrowser(authUrl)
-  const { token, expiresIn } = await pollToken(authCode)
-  await store.setToken(token, expiresIn)
-  return token
+  const request = createAuthRequest()
+  openBrowser(request.url)
+  return completeAuthorization(store, request.code)
 }
 
-/** Ensure a token exists: return the stored one or trigger authorization. */
+/**
+ * Return the stored token, or throw when the user never authorized.
+ *
+ * It deliberately never starts an authorization: the auth-guide page has to be
+ * opened by the user's browser, which this host process cannot assume it can
+ * reach.
+ */
 export async function ensureAuthenticated(store: WpsStore): Promise<string> {
   const cfg = await store.load()
   if (cfg.token && cfg.token.trim() !== '') return cfg.token
-  return authorize(store)
+  throw new Error('尚未授权：请在「设置 → WPS」面板点「开始授权」，或调用 wps_oauth_start 获取授权链接。')
 }
 
 /** Small sleep helper. */
