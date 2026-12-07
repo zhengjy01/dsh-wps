@@ -1,6 +1,6 @@
 {
   "name": "dsh-wps",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "WPS / 金山文档 cloud-docs integration for DeepSeek Harness: official SkillHub MCP (https://mcp-center.wps.cn/skill_hub/mcp), custom browser authorization (auth-guide + exchange-poll token), WPS cloud-doc tools under mcp__wps__*, wps_status/wps_oauth_start/wps_test helper tools, and a web settings panel",
   "type": "module",
   "main": "lib/index.js",
