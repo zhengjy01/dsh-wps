@@ -1,9 +1,10 @@
 /**
  * WPS / 金山文档 settings panel — rendered inside the web settings page
- * (settings.section entry). Drives the browser authorization (host-side
- * auth-guide + exchange poll, no popup URL to paste — the host opens the
- * browser), shows connection state and registered tool count, and offers
- * one-click test / clear. Plain React, inline styles.
+ * (settings.section entry). Drives the browser authorization: the host returns
+ * an auth-guide URL and this panel opens it in the user's own browser, so the
+ * flow also works when the DSH host is headless or reached remotely. Shows
+ * connection state and registered tool count, and offers one-click test /
+ * clear. Plain React, inline styles.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { WpsApi, type WpsStatusView } from './api.ts'
@@ -46,7 +47,7 @@ const s = {
 /** Status line for the current view. */
 function statusText(view: WpsStatusView | null): string {
   if (view === null) return '加载中…'
-  if (!view.authorized) return '未授权 — 点击「开始授权」，浏览器会打开 WPS 登录页，登录并授权后工具即可用。'
+  if (!view.authorized) return '未授权 — 点击「开始授权」，会在新标签页打开 WPS 登录页，登录并授权后工具即可用。'
   const connected = view.connected ? '已连接' : '未连接'
   return `已授权 · 令牌更新于 ${view.tokenUpdatedAt} · MCP ${connected} · 工具 ${view.toolCount} 个`
 }
@@ -112,14 +113,25 @@ export function WpsSettingsPanel(): JSX.Element {
   }
 
   const authorize = (): void => {
+    // Open the tab synchronously from the click so popup blockers allow it;
+    // the auth-guide URL arrives with the POST response.
+    const tab = window.open('', '_blank')
     void run(async () => {
       const result = await api.oauthStart()
       setView(result.view)
-      if (result.ok) {
-        setWaiting(true)
-        return { message: (result.started ? '已打开 WPS 登录页，请在浏览器完成登录授权…' : result.message) }
+      if (!result.ok) {
+        if (tab !== null && !tab.closed) tab.close()
+        return { message: '[failed] ' + (result.error ?? '开始授权失败') }
       }
-      return { message: '[failed] ' + (result.error ?? '开始授权失败') }
+      const authUrl = result.authUrl
+      if (authUrl !== undefined) {
+        if (tab !== null && !tab.closed) tab.location.href = authUrl
+        else window.open(authUrl, '_blank', 'noopener')
+      } else if (tab !== null && !tab.closed) {
+        tab.close()
+      }
+      setWaiting(true)
+      return { message: authUrl !== undefined ? '已在新标签页打开 WPS 登录页，请在浏览器完成登录授权…' : (result.message ?? '授权已开始，请在浏览器完成登录授权…') }
     })
   }
 

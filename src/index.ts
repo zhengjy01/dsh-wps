@@ -9,15 +9,21 @@
  * wps_test / wps_clear). The access token lives in ~/.dsh/dsh-wps.json
  * (mode 0600). Everything rides the official npm peer packages — no dsh source
  * changes.
+ *
+ * Authorization hands a URL back to the caller instead of launching a browser:
+ * the DSH host is often headless or reached remotely, where xdg-open cannot
+ * produce a visible window. The web panel opens the URL in the user's browser;
+ * the agent-facing tool returns it as text.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { WpsStore, type WpsConfigView } from './store.ts'
+import { WpsStore } from './store.ts'
 import { createSupervisor, type WpsSupervisor } from './mcp.ts'
-import { makeRoutes, WPS_API } from './routes.ts'
+import { createAuthCoordinator, type AuthCoordinator } from './authorization.ts'
+import { makeRoutes } from './routes.ts'
 
 /** Stable cordis plugin name. */
 export const name = 'wps'
@@ -34,7 +40,8 @@ export const WPS_GUIDANCE =
   '金山文档官方 SkillHub MCP 的工具以 mcp__wps__* 形式可用，' +
   '覆盖云盘管理（列目录/搜索/读取/创建/上传/下载云文档、文件详情与分享）与文档内容操作' +
   '（文字/表格/演示/PDF 的读写与导出，如 wps.read_text、sheet.get_range_data、wpp.read_slide 等）。' +
-  '授权流程：wps_oauth_start 触发浏览器授权（打开 WPS 登录页并登录，自动轮询取 token）→ 成功后可调用 mcp__wps__*。' +
+  '授权流程：未授权时 wps_oauth_start 返回一条一次性授权链接（5 分钟有效，须个人 WPS 账号），' +
+  '由用户在任意浏览器打开登录；服务端只轮询兑换 token，不需要桌面环境。' +
   'wps_status 查看连接状态（不回显令牌），wps_test 测试连接并列出工具。' +
   '令牌存 ~/.dsh/dsh-wps.json（权限 0600）。' +
   '用户提到「WPS / 金山文档 / 云文档 / 查云文档」时即指本插件，请据此协作。'
@@ -49,6 +56,7 @@ export interface Config {
 export interface ToolContext {
   store: WpsStore
   supervisor: WpsSupervisor
+  auth: AuthCoordinator
 }
 
 /** Build every agent-facing wps_* tool. */
@@ -103,7 +111,7 @@ function wpsStatusTool(ctx: ToolContext) {
         ok: true,
         message: 'dsh-wps：' + lines.join('；') + '。' + (view.authorized
           ? '可直接使用 mcp__wps__* 工具；若未连接可先调 wps_test 建立连接。'
-          : '请用 wps_oauth_start 开始授权。'),
+          : '请用 wps_oauth_start 获取授权链接。'),
         authorized: view.authorized,
         connected: ctx.supervisor.isConnected(),
         toolCount: ctx.supervisor.toolCount(),
@@ -115,12 +123,13 @@ function wpsStatusTool(ctx: ToolContext) {
   })
 }
 
-/** OAuth start tool: trigger the browser auth; on success, connect + register tools. */
+/** OAuth start tool: hand the user an auth link; on completion, connect + register tools. */
 function wpsOauthStartTool(ctx: ToolContext) {
   return defineTool({
     name: 'wps_oauth_start',
     description:
-      '开始 WPS / 金山文档授权流程：打开 WPS 登录页（auth-guide），用户登录并授权后自动轮询拿到 token，随后建立 MCP 连接并把 mcp__wps__* 工具注册进来。授权成功后可关闭浏览器页面。',
+      '开始 WPS / 金山文档授权流程：未授权时返回一条一次性授权链接（auth-guide，5 分钟有效），用户在浏览器打开并登录后，' +
+      '插件在后台自动轮询兑换 token、建立 MCP 连接并注册 mcp__wps__* 工具；已授权时直接连接。此工具不会自己打开浏览器。',
     parameters: {},
     output: {
       schema: {
@@ -134,16 +143,27 @@ function wpsOauthStartTool(ctx: ToolContext) {
       render: (_args: unknown, value: Record<string, unknown>) => text(String(value.message ?? '')),
     },
     async execute() {
-      try {
-        await ctx.supervisor.ensureConnected()
-        const count = ctx.supervisor.toolCount()
-        return {
-          ok: true,
-          message: 'WPS 授权成功，已连接并注册 ' + count + ' 个 mcp__wps__* 工具。' +
-            '用「WPS / 金山文档 / 云文档」开头描述需求即可调用。',
+      const view = await ctx.store.view()
+      if (view.authorized) {
+        try {
+          await ctx.supervisor.ensureConnected()
+          const count = ctx.supervisor.toolCount()
+          return {
+            ok: true,
+            message: 'WPS 已授权，已连接并注册 ' + count + ' 个 mcp__wps__* 工具。' +
+              '用「WPS / 金山文档 / 云文档」开头描述需求即可调用。',
+          }
+        } catch (error) {
+          return { ok: false, message: 'WPS 连接失败：' + String(error instanceof Error ? error.message : error) }
         }
-      } catch (error) {
-        return { ok: false, message: 'WPS 授权失败：' + String(error instanceof Error ? error.message : error) }
+      }
+      const start = ctx.auth.start()
+      return {
+        ok: true,
+        message: (start.started
+          ? '请让用户在浏览器打开以下链接完成 WPS 登录授权（必须是个人账号，5 分钟内有效）：'
+          : '授权流程已在后台进行中（5 分钟内有效），可继续使用以下链接：')
+          + '\n' + start.authUrl,
       }
     },
   })
@@ -154,7 +174,7 @@ function wpsTestTool(ctx: ToolContext) {
   return defineTool({
     name: 'wps_test',
     description:
-      '测试 dsh-wps 连接：确认授权有效并列出 WPS SkillHub MCP 当前提供的工具数量（若未授权会触发浏览器授权）。',
+      '测试 dsh-wps 连接：确认授权有效并列出 WPS SkillHub MCP 当前提供的工具数量（未授权时返回提示，不打开浏览器）。',
     parameters: {},
     output: {
       schema: {
@@ -184,12 +204,12 @@ function wpsTestTool(ctx: ToolContext) {
   })
 }
 
-/** Clear tool: drop the stored token and disconnect. */
+/** Clear tool: drop the stored token and disconnect (without killing the supervisor). */
 function wpsClearTool(ctx: ToolContext) {
   return defineTool({
     name: 'wps_clear',
     description:
-      '清除 dsh-wps 已保存的 WPS access token 并断开 MCP 连接（不触发授权）。需要重新授权时，清除后再调 wps_oauth_start。',
+      '清除 dsh-wps 已保存的 WPS access token 并断开 MCP 连接（不触发授权）。之后仍可重新授权，无需重启插件。',
     parameters: {},
     output: {
       schema: {
@@ -203,7 +223,7 @@ function wpsClearTool(ctx: ToolContext) {
       render: (_args: unknown, value: Record<string, unknown>) => text(String(value.message ?? '')),
     },
     async execute() {
-      await ctx.supervisor.dispose()
+      await ctx.supervisor.disconnect()
       await ctx.store.clearToken()
       return { ok: true, message: '已清除 WPS 授权并断开连接。请用 wps_oauth_start 重新授权。' }
     },
@@ -220,7 +240,10 @@ export function apply(ctx: Context, config?: Config): void {
   const enabled = config?.enabled !== false
   const store = new WpsStore()
   const supervisor = createSupervisor(ctx, store)
-  const context: ToolContext = { store, supervisor }
+  const auth = createAuthCoordinator(store, supervisor, (error) => {
+    ctx.logger.error(`dsh-wps: authorization failed: ${String(error)}`)
+  })
+  const context: ToolContext = { store, supervisor, auth }
 
   let disposeTools: (() => void) | undefined
   let disposeRoutes: (() => void) | undefined
@@ -284,6 +307,7 @@ export function apply(ctx: Context, config?: Config): void {
 /** Re-exports for host consumers and the smoke tests. */
 export { WpsStore, mask, configPath, MCP_URL, AUTH_GUIDE_URL, EXCHANGE_URL, type WpsConfigView, type WpsCredentials } from './store.ts'
 export { createSupervisor, publicToolName, type WpsSupervisor } from './mcp.ts'
-export { authorize, ensureAuthenticated, openBrowser, pollToken } from './auth.ts'
+export { authorize, completeAuthorization, createAuthRequest, ensureAuthenticated, openBrowser, pollToken } from './auth.ts'
+export { createAuthCoordinator, type AuthCoordinator, type AuthorizationStart } from './authorization.ts'
 export { makeRoutes, WPS_API } from './routes.ts'
 export { defineTool }
