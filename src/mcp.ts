@@ -93,6 +93,8 @@ export interface WpsSupervisor {
   ensureConnected(): Promise<void>
   /** Execute one WPS MCP tool by its raw server name. */
   callTool(rawName: string, args: Record<string, unknown>): Promise<{ content: unknown }>
+  /** Drop the live connection and its tool registrations; the supervisor stays usable. */
+  disconnect(): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -234,11 +236,14 @@ export function createSupervisor(ctx: Context, store: WpsStore): WpsSupervisor {
       const reply = await rpc('tools/call', { name: rawName, arguments: args }, conn!.token, conn!.sessionId, false)
       return { content: (reply.result as { content?: unknown } | undefined)?.content ?? [] }
     },
-    async dispose(): Promise<void> {
-      disposed = true
+    async disconnect(): Promise<void> {
       conn = null
       for (const dispose of disposers.values()) dispose()
       disposers = new Map()
+    },
+    async dispose(): Promise<void> {
+      disposed = true
+      await this.disconnect()
     },
   }
 }

@@ -38,6 +38,8 @@ export interface WpsSupervisor {
     callTool(rawName: string, args: Record<string, unknown>): Promise<{
         content: unknown;
     }>;
+    /** Drop the live connection and its tool registrations; the supervisor stays usable. */
+    disconnect(): Promise<void>;
     dispose(): Promise<void>;
 }
 /**

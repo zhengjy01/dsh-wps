@@ -4,14 +4,14 @@
  * Route family: /api/dsh-wps/*. All routes are loopback-only (127.0.0.1 /
  * localhost, same-origin). Unlike the OAuth-MCP plugins there is no callback
  * route: WPS authorization runs entirely on the host side (auth_code ->
- * auth-guide -> exchange-poll), so the panel just asks the host to start an
- * authorization and then polls /status until the token lands.
+ * auth-guide -> exchange-poll), so the panel asks the host for a URL, opens it
+ * in the user's browser, and then polls /status until the token lands.
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WpsStore } from './store.ts'
 import type { WpsSupervisor } from './mcp.ts'
-import { authorize } from './auth.ts'
+import type { AuthCoordinator } from './authorization.ts'
 
 /** Route paths. */
 export const WPS_API = {
@@ -23,9 +23,6 @@ export const WPS_API = {
 
 /** Cap on JSON request bodies. */
 const MAX_JSON_BODY_BYTES = 64 * 1024
-
-/** Guard against two concurrent background authorizations. */
-let authPromise: Promise<void> | null = null
 
 /** Strict loopback fence. */
 function isLoopbackRequest(request: IncomingMessage): boolean {
@@ -61,15 +58,16 @@ function writeJson(res: ServerResponse, status: number, body: unknown): void {
 export interface RouteContext {
   store: WpsStore
   supervisor: WpsSupervisor
+  auth: AuthCoordinator
 }
 
 /**
  * Build every /api/dsh-wps route (exact paths).
- * @param deps - store and MCP supervisor.
+ * @param deps - store, MCP supervisor, and the shared authorization coordinator.
  * @returns the route list.
  */
 export function makeRoutes(deps: RouteContext) {
-  const { store, supervisor } = deps
+  const { store, supervisor, auth } = deps
 
   const guard = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
     if (!isLoopbackRequest(req)) {
@@ -111,20 +109,17 @@ export function makeRoutes(deps: RouteContext) {
           writeJson(res, 200, { ok: true, message: '已授权。', view: await statusView() })
           return
         }
-        if (authPromise !== null) {
-          writeJson(res, 200, { ok: true, message: '授权已在后台进行中，请在浏览器完成登录。', started: true, view: await statusView() })
-          return
-        }
-        // Kick off host-side authorization (opens the browser + polls exchange).
-        authPromise = (async () => {
-          await authorize(store)
-          await supervisor.ensureConnected()
-        })().catch((error) => {
-          console.error('[dsh-wps] authorization failed:', error instanceof Error ? error.message : error)
-        }).finally(() => {
-          authPromise = null
+        // The caller opens the URL in its own browser; polling runs in the background.
+        const start = auth.start()
+        writeJson(res, 200, {
+          ok: true,
+          started: start.started,
+          authUrl: start.authUrl,
+          message: start.started
+            ? '已生成 WPS 授权链接，请在浏览器中打开并完成登录授权。'
+            : '授权已在后台进行中，请在浏览器完成登录。',
+          view: await statusView(),
         })
-        writeJson(res, 200, { ok: true, message: '已在浏览器打开 WPS 登录页，请登录并授权。', started: true, view: await statusView() })
       },
     },
     {
@@ -151,7 +146,9 @@ export function makeRoutes(deps: RouteContext) {
       path: WPS_API.clear,
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         if (!guard(req, res, 'POST')) return
-        await supervisor.dispose()
+        // Disconnect only: dispose() would mark the supervisor permanently dead,
+        // so a later authorization (or test) could never reconnect without a restart.
+        await supervisor.disconnect()
         await store.clearToken()
         writeJson(res, 200, { ok: true, message: '已清除 WPS 授权并断开连接。', view: await statusView() })
       },

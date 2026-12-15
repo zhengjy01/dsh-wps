@@ -24,6 +24,8 @@ export declare class WpsApi {
         ok: boolean;
         message: string;
         started?: boolean;
+        /** auth-guide URL to open in the user's browser (absent when already authorized). */
+        authUrl?: string;
         error?: string;
         view: WpsStatusView;
     }>;
