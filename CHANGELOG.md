@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-15
+
+### 兼容性
+
+- 兼容范围扩大为 `^0.1.0-rc.6 || ^0.2.0-rc.1 || ^0.3.0-alpha.1`：在保留对 0.1.x、0.2.x 支持的同时，覆盖 0.3.0-alpha.1、0.3.0-rc.1、0.3.0-rc.2 等全部已发布的 0.3 rc/alpha 版本（以及后续 0.3.x）；`engines.dsh` 与官方 DSH `peerDependencies` 同步更新。
+- 客户端迁移到 **React 19**（DSH 0.2.3-alpha.2 起客户端运行时）：`react` / `react-dom` 依赖与类型升级到 `^19.3.1`，组件返回类型改用 React 19 可用的 `ReactElement`。
+- 移除 `dsh.client.inject` 中已不存在的 `@deepseek-ai/dsh-client-runtime`，改为 `@deepseek-ai/dsh-client-ui-slots`。
+- 重新构建宿主与浏览器产物（`lib/`）。
+
 ## [0.1.3] - 2026-12-07
 
 ### Fixed
@@ -18,4 +27,3 @@
 ### 兼容性
 
 - 声明兼容 **DSH 0.2.0-rc.2**：`peerDependencies` 中官方 DSH 包的版本范围追加 `^0.2.0-rc.2`。功能与行为无变化，仅解除新版 DSH 下的兼容告警。
-

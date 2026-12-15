@@ -7,6 +7,7 @@
  * clear. Plain React, inline styles.
  */
 import { useCallback, useEffect, useState } from 'react'
+import type { ReactElement } from 'react'
 import { WpsApi, type WpsStatusView } from './api.ts'
 
 /** Module-level API client (stateless; the component closes over it). */
@@ -53,7 +54,7 @@ function statusText(view: WpsStatusView | null): string {
 }
 
 /** The settings panel component. */
-export function WpsSettingsPanel(): JSX.Element {
+export function WpsSettingsPanel(): ReactElement {
   const [view, setView] = useState<WpsStatusView | null>(null)
   const [tools, setTools] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
